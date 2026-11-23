@@ -26,7 +26,7 @@ shield_action=shield_action.replace('for webDomain: WebDomainToken','for webDoma
 shield_action=shield_action.replace('for category: ActivityCategoryToken','for category: ShieldActivityCategoryToken')
 (out/'ShieldActionExtension.swift').write_text(shield_action)
 PY
-xcrun swiftc -parse-as-library -warnings-as-errors -module-cache-path build/tmp/platform-checks/module-cache Sources/DaywellCore/*.swift Tests/ScreenTimeChecks/{SDK,Checks,LockInteractionChecks,FocusChecks}.swift build/tmp/platform-checks/{ScreenTimeService,DaywellModel,ActivityMonitor,ShieldActionExtension}.swift -o build/tmp/platform-checks/checks
+xcrun swiftc -parse-as-library -warnings-as-errors -module-cache-path build/tmp/platform-checks/module-cache Sources/DaywellCore/*.swift Tests/ScreenTimeChecks/{SDK,Checks,LockInteractionChecks,FocusChecks,RegressionChecks}.swift build/tmp/platform-checks/{ScreenTimeService,DaywellModel,ActivityMonitor,ShieldActionExtension}.swift -o build/tmp/platform-checks/checks
 if [[ "$#" -eq 0 ]]; then
   set -- start-callback stop-callback morning-callback morning-cancel-while-accumulating exemption-callback allowlist-category-selection allowlist-selection-limit oversized-allowlist fitness fitness-websites fitness-no-allowlist sleep sleep-websites selection-additions selection-during-exemption selection-union-limit selection-after-empty-reselection retry verification busy storage-error authorization-revoked authorization-cold-denied authorization-restore-error authorization-restore-cancelled authorization-data-access
   set -- "$@" interaction-selection-overflow interaction-overflow-revoke interaction-monitor-budget interaction-fitness-registration-failure interaction-end-contention
@@ -36,7 +36,7 @@ if [[ "$#" -eq 0 ]]; then
   set -- "$@" focus-start focus-registration-failure focus-revoked-during-start focus-sleep-takeover focus-fitness-takeover focus-selection focus-allowlist-limit focus-expiry focus-settings focus-model-close
   set -- "$@" focus-blocked-sleep focus-blocked-sleep-exemption focus-blocked-morning focus-blocked-morning-exemption focus-blocked-fitness
   set -- "$@" focus-category-selection focus-selection-replacement focus-selection-invalid
-  set -- "$@" fitness-shield-navigation
+  set -- "$@" fitness-shield-navigation regression-fitness-commit regression-focus-commit regression-focus-release regression-navigation-read-retry regression-morning-allowlist regression-morning-old-event regression-shield-handoff regression-shield-category regression-fitness-sleep-card
 fi
 for daywell_scenario in "$@"; do
   build/tmp/platform-checks/checks "$daywell_scenario"

@@ -18,7 +18,7 @@ struct GlobalSettingsView: View {
   #endif
 
   var body: some View {
-    ScrollView {
+    DaywellPage { _, _ in
       VStack(alignment: .leading, spacing: 24) {
         PageHeading(tab: .settings, openSettings: nil)
         VStack(alignment: .leading, spacing: 16) {
@@ -60,7 +60,6 @@ struct GlobalSettingsView: View {
           .foregroundStyle(DaywellTheme.accent)
         }.daywellCard()
       }
-      .padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
     }
     #if !DAYWELL_PREVIEW
       .sheet(isPresented: $showingExemptionList) {
@@ -222,6 +221,12 @@ private struct MorningSettingsCard: View {
       }.accessibilityIdentifier("settings.morning.lock")
       Text("在睡眠时段里开启清晨模式后，使用这些统一设置。累计使用圈选应用，用满后锁定一次。豁免次数与对应睡眠时段共用，时长接着睡眠期间的使用顺序计算。修改从后续睡眠生效。")
         .font(.footnote).foregroundStyle(DaywellTheme.muted)
+      #if !DAYWELL_PREVIEW
+        if !model.selection.categoryTokens.isEmpty && !model.alwaysAllowedSelection.applicationTokens.isEmpty {
+          Text("按类别圈选时，系统会累计整个类别的用时。要精确排除豁免名单，请单独圈选需要计时的 App。")
+            .font(.footnote).foregroundStyle(DaywellTheme.muted)
+        }
+      #endif
       if usageMinutes != model.state.morningPolicy.usageMinutes
         || lockMinutes != model.state.morningPolicy.lockMinutes
       {

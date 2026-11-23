@@ -54,6 +54,13 @@ struct DaywellRootView: View {
     .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
     .sheet(item: $settingsTab) { SettingsView(tab: $0) }
     .task { await refreshOnActivation() }
+    #if !DAYWELL_PREVIEW
+      .task {
+        for await _ in ScreenTimeService.fitnessNavigationNotices() {
+          await handleFitnessNavigation()
+        }
+      }
+    #endif
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
     ) { _ in
@@ -82,11 +89,15 @@ struct DaywellRootView: View {
   }
 
   private func refreshOnActivation() async {
+    await handleFitnessNavigation()
+    await model.refresh()
+  }
+
+  private func handleFitnessNavigation() async {
     if await model.consumeFitnessNavigation() {
       settingsTab = nil
       tab = .fitness
     }
-    await model.refresh()
   }
 
   private var tabBar: some View {
@@ -116,6 +127,30 @@ struct DaywellRootView: View {
     .frame(maxWidth: .infinity)
     .background(DaywellTheme.surface)
     .overlay(alignment: .top) { Rectangle().fill(DaywellTheme.border).frame(height: 1) }
+  }
+}
+
+struct DaywellPage<Content: View>: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  var allowsColumns = false
+  @ViewBuilder let content: (CGSize, Bool) -> Content
+
+  var body: some View {
+    GeometryReader { geometry in
+      let size = geometry.size
+      let isPad = UIDevice.current.userInterfaceIdiom == .pad
+      let usesColumns =
+        allowsColumns && !typeSize.isAccessibilitySize
+        && (isPad ? size.width >= 900 && size.width > size.height : size.width >= 760)
+      let pageWidth: CGFloat = isPad ? (usesColumns ? 1000 : 680) : (allowsColumns ? 1080 : 680)
+      let centerContent = isPad && size.width >= 600 && !typeSize.isAccessibilitySize
+      ScrollView {
+        content(size, usesColumns)
+          .padding(24)
+          .frame(maxWidth: pageWidth)
+          .frame(maxWidth: .infinity, minHeight: centerContent ? size.height : nil)
+      }
+    }
   }
 }
 

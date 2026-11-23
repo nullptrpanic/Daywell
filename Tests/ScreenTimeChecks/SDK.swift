@@ -35,8 +35,8 @@ typealias ApplicationToken = Int
 typealias ActivityCategoryToken = Int
 typealias WebDomainToken = Int
 // Keep the shield delegate's token overloads distinct in the macOS harness.
-struct ShieldWebDomainToken {}
-struct ShieldActivityCategoryToken {}
+struct ShieldWebDomainToken: Codable {}
+struct ShieldActivityCategoryToken: Codable {}
 enum ShieldAction { case primaryButtonPressed, secondaryButtonPressed }
 enum ShieldActionResponse { case close, `defer`, openParentalControlsApp }
 class ShieldActionDelegate {

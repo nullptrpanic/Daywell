@@ -2116,6 +2116,23 @@
         }
       }
     },
+    "按类别圈选时，系统会累计整个类别的用时。要精确排除豁免名单，请单独圈选需要计时的 App。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choosing a category counts usage for the entire category. Select individual apps to exclude apps on your allowlist from the timer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按类别圈选时，系统会累计整个类别的用时。要精确排除豁免名单，请单独圈选需要计时的 App。"
+          }
+        }
+      }
+    },
     "按设定时间自动开始": {
       "extractionState": "manual",
       "localizations": {

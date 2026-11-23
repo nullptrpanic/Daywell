@@ -6,36 +6,63 @@ import UIKit
 
 final class ShieldConfigurationExtension: ShieldConfigurationDataSource {
   override func configuration(shielding application: Application) -> ShieldConfiguration {
-    configuration(name: application.localizedDisplayName ?? String(localized: "这个应用"))
+    configuration(
+      name: application.localizedDisplayName ?? String(localized: "这个应用"),
+      targetKey: ShieldTargetKind.application.key(for: application.token))
   }
 
   override func configuration(shielding application: Application, in category: ActivityCategory)
     -> ShieldConfiguration
   {
-    configuration(name: application.localizedDisplayName ?? String(localized: "这个应用"))
+    configuration(
+      name: application.localizedDisplayName ?? String(localized: "这个应用"),
+      targetKey: ShieldTargetKind.application.key(for: application.token),
+      categoryKey: ShieldTargetKind.category.key(for: category.token))
   }
 
   override func configuration(shielding webDomain: WebDomain) -> ShieldConfiguration {
-    configuration(name: String(localized: "这个网站"))
+    configuration(
+      name: String(localized: "这个网站"), targetKey: ShieldTargetKind.website.key(for: webDomain.token)
+    )
   }
 
   override func configuration(shielding webDomain: WebDomain, in category: ActivityCategory)
     -> ShieldConfiguration
   {
-    configuration(name: String(localized: "这个网站"))
+    configuration(
+      name: String(localized: "这个网站"),
+      targetKey: ShieldTargetKind.website.key(for: webDomain.token),
+      categoryKey: ShieldTargetKind.category.key(for: category.token))
   }
 
-  private func configuration(name: String) -> ShieldConfiguration {
+  private func configuration(name: String, targetKey: String?, categoryKey: String? = nil)
+    -> ShieldConfiguration
+  {
     let now = Date()
     let service = try? ScreenTimeService()
     var state = try? service?.read()
     state?.refresh(at: now, calendar: .current)
-    let isFitness =
-      service?.isFitnessShieldApplied == true || state?.hasFitnessRestriction(at: now) == true
+    let isFitness = service?.showsFitnessShield(in: state, at: now) == true
     let isFocus = !isFitness && state?.hasFocusRestriction(at: now) == true
-    let offer = service?.isAuthorized == true && !isFitness ? state?.exemptionOffer(at: now) : nil
+    let candidateOffer =
+      service?.isAuthorized == true && !isFitness ? state?.exemptionOffer(at: now) : nil
     let exhausted = state?.blockingSessions(at: now).contains { $0.remainingCount == 0 } ?? false
     let blocking = state?.blockingSessions(at: now) ?? []
+    let targetKeys = [targetKey, categoryKey].compactMap { $0 }
+    let buttons: ShieldButtonContext
+    if isFitness {
+      buttons = .fitness
+    } else if candidateOffer != nil, let state,
+      targetKeys.isEmpty
+        || (try? service?.matchesBlockingSelection(targetKeys, in: state, at: now)) == true
+    {
+      buttons = .exemption(Set(blocking.map(\.id)), categoryKey: categoryKey)
+    } else {
+      buttons = .dismiss
+    }
+    let remembered = service?.rememberShieldButtons(buttons, for: targetKeys, at: now) == true
+    let offer: ExemptionOffer?
+    if remembered, case .exemption = buttons { offer = candidateOffer } else { offer = nil }
     let isMorning = !blocking.isEmpty && blocking.allSatisfy(\.isMorning)
     let detail: String
     if isFitness {

@@ -1,3 +1,5 @@
+import CryptoKit
+import notify
 import DaywellCore
 import DeviceActivity
 import FamilyControls
@@ -32,6 +34,17 @@ enum ScreenTimeError: LocalizedError {
     case .combinedSelectionLimitExceeded: return String(localized: "同时执行的锁定范围过多，请先结束部分时段后重试。")
     case .focusExceptionLimitExceeded: return String(localized: "聚焦应用与豁免名单合计最多 50 个 App，请先减少豁免名单。")
     }
+  }
+}
+
+enum ShieldTargetKind: String {
+  case application, category, website
+
+  func key<T: Encodable>(for token: T?) -> String? {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    guard let token, let data = try? encoder.encode(token) else { return nil }
+    return rawValue + "." + Data(SHA256.hash(data: data)).base64EncodedString()
   }
 }
 
@@ -129,18 +142,99 @@ final class ScreenTimeService: @unchecked Sendable {
 
   func read() throws -> DaywellState { try storage.read() }
 
-  func requestFitnessNavigation() throws -> Bool {
-    guard Self.supportsOpeningFitnessFromShield, isFitnessShieldApplied else { return false }
+  func rememberShieldButtons(_ buttons: ShieldButtonContext, for keys: [String], at date: Date)
+    -> Bool
+  {
+    do {
+      // Some configuration callbacks omit the token. Store only the app-owned button
+      // context in that case. The action delegate still verifies its target before spending a pass.
+      try storage.rememberShieldButtons(
+        buttons, for: keys.isEmpty ? ["unidentified"] : keys, at: date)
+      return true
+    } catch {
+      logger.error(
+        "Could not save the displayed shield actions: \(error.localizedDescription, privacy: .public)"
+      )
+      return false
+    }
+  }
+
+  func shieldButtons(for key: String?) -> ShieldButtonContext? {
     let now = Date()
-    var state = try storage.read()
-    state.refresh(at: now, calendar: .current)
-    guard state.hasFitnessRestriction(at: now) else { return false }
-    try storage.requestFitnessNavigation(at: now)
+    if let key, let shown = try? storage.shieldButtons(for: key, at: now) { return shown }
+    return try? storage.shieldButtons(for: "unidentified", at: now)
+  }
+
+  func matchesBlockingSelection(_ keys: [String], in state: DaywellState, at date: Date) throws
+    -> Bool
+  {
+    let targets = Set(keys)
+    func matches<T: Encodable>(_ tokens: Set<T>, _ kind: ShieldTargetKind) -> Bool {
+      tokens.contains { token in kind.key(for: token).map(targets.contains) == true }
+    }
+    guard !matches(try allowedApplications(in: state), .application) else { return false }
+    for session in state.blockingSessions(at: date) where !session.selectionData.isEmpty {
+      let selection = try JSONDecoder().decode(
+        FamilyActivitySelection.self, from: session.selectionData)
+      if matches(selection.applicationTokens, .application)
+        || matches(selection.categoryTokens, .category)
+        || matches(selection.webDomainTokens, .website)
+      {
+        return true
+      }
+    }
+    return false
+  }
+
+  func showsFitnessShield(in state: DaywellState?, at now: Date) -> Bool {
+    isFitnessShieldApplied || state?.hasFitnessRestriction(at: now) == true
+  }
+
+  private static let fitnessNavigationNotice = "group.com.nullptrpanic.Daywell.openFitness"
+
+  static func fitnessNavigationNotices() -> AsyncStream<Void> {
+    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+      var token: Int32 = 0
+      guard
+        notify_register_dispatch(
+          fitnessNavigationNotice, &token, .main,
+          { _ in
+            continuation.yield(())
+          }) == NOTIFY_STATUS_OK
+      else {
+        continuation.finish()
+        return
+      }
+      let registration = token
+      continuation.onTermination = { _ in notify_cancel(registration) }
+    }
+  }
+
+  func requestFitnessNavigation(for key: String?) -> Bool {
+    guard Self.supportsOpeningFitnessFromShield else { return false }
+    let now = Date()
+    if let shown = shieldButtons(for: key) {
+      guard shown == .fitness else { return false }
+    } else {
+      // Covers shields already on screen during an app update and missing system tokens.
+      var state = try? storage.read()
+      state?.refresh(at: now, calendar: .current)
+      guard showsFitnessShield(in: state, at: now) else { return false }
+    }
+    do {
+      try storage.requestFitnessNavigation(at: now)
+    } catch {
+      logger.error(
+        "Could not persist workout navigation: \(error.localizedDescription, privacy: .public)")
+    }
+    // A visible iPad scene may have no new activation event. The public notification
+    // only wakes the reader; the app-group marker carries the navigation request.
+    notify_post(Self.fitnessNavigationNotice)
     return true
   }
 
   func consumeFitnessNavigation() throws -> Bool {
-    try storage.consumeFitnessNavigation(at: Date())
+    try storage.consumeFitnessNavigation()
   }
 
   @discardableResult
@@ -207,10 +301,9 @@ final class ScreenTimeService: @unchecked Sendable {
       do {
         let previous = MonitorPlan.make(for: before, at: now, calendar: .current)
         pruneMonitors(keeping: plans + previous)
-        try register(release)
+        try register(release, in: proposed)
         let latestAuthorization = readAuthorization()
-        _ = try storage.transaction(
-          { state in
+        return try commitMonitoredAction { state in
             guard state.focusConfiguration == before.focusConfiguration,
               state.focusSession == before.focusSession,
               state.hadAuthorization == before.hadAuthorization,
@@ -221,8 +314,7 @@ final class ScreenTimeService: @unchecked Sendable {
             try state.commitFocus(session, at: Date(), calendar: .current)
             _ = try focusExceptions(applicationData: session.applicationData, in: state)
             try validateCapacity(of: state, replacing: original)
-          }, afterSave: applyShields)
-        return try synchronizeCoordinatedSchedules()
+        }
       } catch {
         // Cancelled/revoked state wins; remove the staged guard without reviving this round.
         _ = try? synchronizeCoordinatedSchedules()
@@ -231,8 +323,49 @@ final class ScreenTimeService: @unchecked Sendable {
     }
   }
 
+  // The action's own release guards have already been installed. Once it is durable,
+  // unrelated pending registrations are retried as synchronization, never as another gesture.
+  private func commitMonitoredAction(_ change: (inout DaywellState) throws -> Void) throws
+    -> DaywellState
+  {
+    let committed = try storage.transaction(
+      change,
+      afterSave: { state in
+        do { try applyShields(state) } catch {
+          logger.error(
+            "Pending shield reconciliation: \(error.localizedDescription, privacy: .public)")
+        }
+      }
+    ).state
+    return reconcileAfterCommit(committed, using: synchronizeCoordinatedSchedules)
+  }
+
+  private func reconcileAfterCommit(
+    _ committed: DaywellState, using synchronize: () throws -> DaywellState
+  ) -> DaywellState {
+    do { return try synchronize() } catch {
+      if error as? DaywellError != .stateBusy { recordMonitoringError(error) }
+      return (try? storage.read()) ?? committed
+    }
+  }
+
   func endFocus(id: UUID) throws -> DaywellState {
-    try update { try $0.endFocus(id: id) }
+    let authorization = readAuthorization()
+    let committed = try storage.transaction(
+      { state in
+        if !Self.isSimulator { state.updateAuthorization(authorization) }
+        state.refresh(at: Date(), calendar: .current)
+        try state.endFocus(id: id)
+      },
+      afterSave: { _ in
+        // Only focus installs .all in this store. The state lock orders this release
+        // with a new focus/sleep owner, even while another process is registering a timer.
+        if !Self.isSimulator, case .all? = settings.shield.applicationCategories {
+          settings.shield.applicationCategories = nil
+        }
+      }
+    ).state
+    return reconcileAfterCommit(committed, using: synchronizeSchedules)
   }
 
   private func focusExceptions(applicationData: Data, in state: DaywellState) throws -> Set<
@@ -272,11 +405,10 @@ final class ScreenTimeService: @unchecked Sendable {
           where plan.name.hasPrefix(MonitorPlan.fitnessRestPrefix)
             || plan.name.hasPrefix(MonitorPlan.fitnessIdlePrefix)
           {
-            try register(plan)
+            try register(plan, in: proposed)
           }
           let latestAuthorization = readAuthorization()
-          _ = try storage.transaction(
-            { state in
+          return try commitMonitoredAction { state in
               guard state.fitness == before.fitness,
                 (latestAuthorization ?? state.hadAuthorization) == proposed.hadAuthorization
               else { throw ScreenTimeError.configurationChanged }
@@ -288,8 +420,7 @@ final class ScreenTimeService: @unchecked Sendable {
               }
               state.refresh(at: Date(), calendar: .current)
               try validateCapacity(of: state, replacing: original)
-            }, afterSave: applyShields)
-          return try synchronizeCoordinatedSchedules()
+          }
         } catch {
           // A concurrent reset/revocation wins. Reconcile its latest state and
           // remove any staged wake-up that no longer belongs to the saved workout.
@@ -376,9 +507,14 @@ final class ScreenTimeService: @unchecked Sendable {
   }
 
   func reachMorningLimit(activity: DeviceActivityName, event: DeviceActivityEvent.Name) throws {
-    guard isAuthorized, event.rawValue == MonitorPlan.UsageThreshold.eventName else { return }
-    _ = try update {
-      $0.reachMorningLimit(monitorName: activity.rawValue, at: Date(), calendar: .current)
+    guard isAuthorized else { return }
+    _ = try update { state in
+      guard let window = state.morningWindows.first(where: { $0.monitorName == activity.rawValue }),
+        try usageEvents(
+          selectionData: window.selectionData, minutes: window.morning.usageMinutes, in: state)[
+            event] != nil
+      else { return }
+      state.reachMorningLimit(monitorName: activity.rawValue, at: Date(), calendar: .current)
     }
   }
 
@@ -394,7 +530,9 @@ final class ScreenTimeService: @unchecked Sendable {
     do { _ = try synchronizeSchedules() } catch DaywellError.stateBusy {}
   }
 
-  func beginExemption() throws -> DaywellState {
+  func beginExemption(expectedSessionIDs: Set<String>? = nil, shieldKeys: [String]? = nil) throws
+    -> DaywellState
+  {
     guard !Self.isSimulator else { throw ScreenTimeError.simulator }
     let authorization = readAuthorization()
     var pendingID: UUID?
@@ -406,7 +544,16 @@ final class ScreenTimeService: @unchecked Sendable {
             throw ScreenTimeError.authorizationRequired
           }
           guard !isFitnessShieldApplied else { throw DaywellError.fitnessRestrictionActive }
-          return try state.reserveExemption(at: Date())
+          let now = Date()
+          if let expectedSessionIDs,
+            expectedSessionIDs != Set(state.blockingSessions(at: now).map(\.id))
+          {
+            throw DaywellError.staleReservation
+          }
+          if let shieldKeys, try !matchesBlockingSelection(shieldKeys, in: state, at: now) {
+            throw DaywellError.staleReservation
+          }
+          return try state.reserveExemption(at: now)
         }
       ).value
       pendingID = pending.id
@@ -492,7 +639,7 @@ final class ScreenTimeService: @unchecked Sendable {
       // Install one-shot release guards before registering starts that can call back immediately.
       for plan in plans.sorted(by: { !$0.repeats && $1.repeats }) {
         do {
-          try register(plan)
+          try register(plan, in: snapshot)
         } catch {
           if registrationError == nil { registrationError = error }
           logger.error(
@@ -535,12 +682,19 @@ final class ScreenTimeService: @unchecked Sendable {
     }
   }
 
-  private func register(_ plan: MonitorPlan) throws {
+  private func register(_ plan: MonitorPlan, in state: DaywellState) throws {
     let name = DeviceActivityName(plan.name)
     let schedule = DeviceActivitySchedule(
       intervalStart: plan.start, intervalEnd: plan.end,
       repeats: plan.repeats, warningTime: plan.warning)
-    let events = try usageEvents(for: plan)
+    let events =
+      try plan.usage.map {
+        try usageEvents(selectionData: $0.selectionData, minutes: $0.minutes, in: state)
+      } ?? [:]
+    if plan.usage != nil && events.isEmpty {
+      if registeredActivities.remove(name) != nil { center.stopMonitoring([name]) }
+      return
+    }
     if center.schedule(for: name) != schedule || center.events(for: name) != events {
       try center.startMonitoring(name, during: schedule, events: events)
       logger.info("Registered activity \(plan.name, privacy: .private(mask: .hash))")
@@ -548,24 +702,28 @@ final class ScreenTimeService: @unchecked Sendable {
     registeredActivities.insert(name)
   }
 
-  private func usageEvents(for plan: MonitorPlan) throws -> [DeviceActivityEvent.Name:
-    DeviceActivityEvent]
+  private func usageEvents(selectionData: Data, minutes: Int, in state: DaywellState) throws
+    -> [DeviceActivityEvent.Name: DeviceActivityEvent]
   {
-    guard let usage = plan.usage else { return [:] }
-    let selection = try JSONDecoder().decode(
-      FamilyActivitySelection.self, from: usage.selectionData)
-    // An empty DeviceActivityEvent means ALL activity, not none.
-    guard
-      !selection.applicationTokens.isEmpty || !selection.categoryTokens.isEmpty
-        || !selection.webDomainTokens.isEmpty
-    else { throw ScreenTimeError.emptySelection }
-    // Register upcoming windows ahead of time. Do not include usage before registration
-    // when authorization is restored halfway through a window.
+    let selected = try JSONDecoder().decode(FamilyActivitySelection.self, from: selectionData)
+    let excluded = selected.applicationTokens.intersection(try allowedApplications(in: state))
+    let selection = selected.excludingApplications(excluded)
+    // A threshold with no tokens counts all device activity. No eligible targets means no event.
+    guard !selection.isEmpty else { return [:] }
+    var name = MonitorPlan.UsageThreshold.eventName
+    if !excluded.isEmpty {
+      // Reject delayed callbacks from before an allowlist edit. Keep existing registrations
+      // and accumulated usage when an edit does not affect this window.
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .sortedKeys
+      let tokens = try excluded.map { try encoder.encode($0).base64EncodedString() }.sorted()
+      name += "." + Data(SHA256.hash(data: try encoder.encode(tokens))).base64EncodedString()
+    }
     let event = DeviceActivityEvent(
       applications: selection.applicationTokens,
       categories: selection.categoryTokens, webDomains: selection.webDomainTokens,
-      threshold: DateComponents(minute: usage.minutes))
-    return [.init(MonitorPlan.UsageThreshold.eventName): event]
+      threshold: DateComponents(minute: minutes))
+    return [.init(name): event]
   }
 
   private func applyShields(_ state: DaywellState) throws {

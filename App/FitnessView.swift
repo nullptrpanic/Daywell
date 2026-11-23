@@ -18,53 +18,48 @@ struct FitnessView: View {
   private var progress: FitnessProgress { model.fitness.progress }
 
   var body: some View {
-    GeometryReader { geometry in
-      let diameter = min(320, max(210, min(geometry.size.width - 56, geometry.size.height - 355)))
-      ScrollView {
-        VStack(spacing: 20) {
-          PageHeading(tab: .fitness) {
-            cancelInteraction()
-            openSettings()
-          }
-          VStack(spacing: 8) {
-            Text(celebrating ? String(localized: "这一轮，完成得很棒！") : String(localized: "一组一组，慢慢变强。"))
-              .font(.title3.weight(.semibold))
-            Text(
-              celebrating
-                ? String(localized: "\(completedTarget) 组已完成，准备好再开始。")
-                : String(localized: "本轮目标 \(progress.targetGroups) 组")
-            )
-            .font(.subheadline).foregroundStyle(DaywellTheme.muted)
-          }
-          .multilineTextAlignment(.center)
-          .padding(.top, 8)
-          if model.fitness.restEnabled { restStatus }
-          counter(diameter: diameter)
-          Button(action: reset) {
-            VStack(spacing: 8) {
-              Image(systemName: "arrow.counterclockwise")
-                .font(.system(size: 23, weight: .medium))
-                .frame(width: 62, height: 62)
-                .background(DaywellTheme.surface, in: Circle())
-                .overlay(Circle().stroke(DaywellTheme.border, lineWidth: 1))
-              Text("重置本轮").font(.footnote)
-            }
-            .foregroundStyle(DaywellTheme.muted)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .disabled(progress.completedGroups == 0 || celebrating || model.isBusy)
-          .accessibilityLabel("重置本轮")
-          .accessibilityIdentifier("fitness.reset")
-          Text("30 分钟未完成新一组，本轮自动结束。目标组数可在右上角设置中调整。")
-            .font(.footnote).foregroundStyle(DaywellTheme.muted)
+    DaywellPage { size, _ in
+      let diameter = min(320, max(210, min(size.width - 56, size.height - 355)))
+      VStack(spacing: 20) {
+        PageHeading(tab: .fitness) {
+          cancelInteraction()
+          openSettings()
         }
-        .padding(24)
-        .frame(maxWidth: 680)
-        .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
+        VStack(spacing: 8) {
+          Text(celebrating ? String(localized: "这一轮，完成得很棒！") : String(localized: "一组一组，慢慢变强。"))
+            .font(.title3.weight(.semibold))
+          Text(
+            celebrating
+              ? String(localized: "\(completedTarget) 组已完成，准备好再开始。")
+              : String(localized: "本轮目标 \(progress.targetGroups) 组")
+          )
+          .font(.subheadline).foregroundStyle(DaywellTheme.muted)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.top, 8)
+        if model.fitness.restEnabled { restStatus }
+        counter(diameter: diameter)
+        Button(action: reset) {
+          VStack(spacing: 8) {
+            Image(systemName: "arrow.counterclockwise")
+              .font(.system(size: 23, weight: .medium))
+              .frame(width: 62, height: 62)
+              .background(DaywellTheme.surface, in: Circle())
+              .overlay(Circle().stroke(DaywellTheme.border, lineWidth: 1))
+            Text("重置本轮").font(.footnote)
+          }
+          .foregroundStyle(DaywellTheme.muted)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(progress.completedGroups == 0 || celebrating || model.isBusy)
+        .accessibilityLabel("重置本轮")
+        .accessibilityIdentifier("fitness.reset")
+        Text("30 分钟未完成新一组，本轮自动结束。目标组数可在右上角设置中调整。")
+          .font(.footnote).foregroundStyle(DaywellTheme.muted)
       }
-      .scrollIndicators(.hidden)
     }
+    .scrollIndicators(.hidden)
     .onChange(of: scenePhase) { _, phase in
       if phase != .active { cancelInteraction() }
     }
@@ -87,7 +82,7 @@ struct FitnessView: View {
 
   private var restStatus: some View {
     let remaining = model.fitness.restSecondsRemaining(at: model.now)
-    let canLock = model.isAuthorized
+    let canLock = model.canApplyFitnessRestLock
     let needsRetry = remaining != nil && canLock && model.state.monitoringError != nil
     let locked = remaining == 0 && model.fitnessShieldApplied
     let title =

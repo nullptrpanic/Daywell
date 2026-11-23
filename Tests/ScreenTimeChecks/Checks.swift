@@ -8,6 +8,11 @@ import Foundation
       .appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: World.directory) }
     let store = try StateStore(directory: World.directory)
+    if scenario.hasPrefix("regression-") {
+      try await RegressionChecks.run(scenario, store: store)
+      print("Passed:", scenario)
+      return
+    }
     if scenario.hasPrefix("focus-") {
       try await FocusChecks.run(scenario, store: store)
       print("Passed:", scenario)
@@ -368,6 +373,11 @@ import Foundation
       }
       _ = try service.refresh()
       let model = DaywellModel()
+      let appKey = ShieldTargetKind.application.key(for: 2)!
+      check(
+        service.rememberShieldButtons(
+          .exemption(Set(try store.read().blockingSessions(at: now).map(\.id))), for: [appKey],
+          at: now), "Sleep receipt was not recorded")
       check(tap() == [.close], "The sleep shield opened the workout")
       check(!(await model.consumeFitnessNavigation()), "Sleep left a workout navigation request")
       check(tap(.secondaryButtonPressed) == [.defer], "The sleep exemption stopped working")
@@ -383,6 +393,9 @@ import Foundation
       }
       let before = try service.refresh()
       check(service.isFitnessShieldApplied, "The workout fixture did not apply its shield")
+      check(
+        service.rememberShieldButtons(.fitness, for: [appKey], at: Date()),
+        "Workout receipt was not recorded")
       check(
         tap() == [.openParentalControlsApp], "The fitness button did not ask iOS to open Daywell")
       check(
@@ -416,9 +429,22 @@ import Foundation
         "An expired route was retained")
 
       try store.transaction { $0.fitness?.reset() }
-      check(service.isFitnessShieldApplied, "The stale shield fixture was not still applied")
-      check(tap() == [.close], "The stale fitness shield opened Daywell")
-      check(!(await model.consumeFitnessNavigation()), "The stale fitness shield left a route")
+      _ = try service.refresh()
+      check(!service.isFitnessShieldApplied, "The expired workout should have released its shield")
+      let descriptor = open(
+        World.directory.appendingPathComponent("navigation.lock").path, O_CREAT | O_RDWR,
+        S_IRUSR | S_IWUSR)
+      guard descriptor >= 0, flock(descriptor, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
+      defer { _ = flock(descriptor, LOCK_UN); close(descriptor) }
+      check(
+        tap() == [.openParentalControlsApp],
+        "An already displayed workout button stopped navigating after expiry")
+      check(
+        await model.consumeFitnessNavigation(),
+        "The workout button lost its destination after expiry")
+      check(
+        try store.read().fitness?.isLocked(at: Date()) == false,
+        "Returning to fitness revived an expired restriction")
     } else if scenario == "fitness-no-allowlist" {
       try store.transaction { state in
         state.periods = []

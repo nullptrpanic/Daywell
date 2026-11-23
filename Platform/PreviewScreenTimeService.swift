@@ -74,6 +74,8 @@ final class ScreenTimeService: @unchecked Sendable {
     }.state
   }
 
-  func beginExemption() throws -> DaywellState { throw ScreenTimeError.previewUnavailable }
+  func beginExemption(expectedSessionIDs: Set<String>) throws -> DaywellState {
+    throw ScreenTimeError.previewUnavailable
+  }
   func endExemptions() throws -> DaywellState { throw ScreenTimeError.previewUnavailable }
 }

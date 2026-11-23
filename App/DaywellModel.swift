@@ -82,6 +82,7 @@ final class DaywellModel: ObservableObject {
   var activeSessions: [LockSession] { state.activeSessions(at: now) }
   var blockingSessions: [LockSession] { state.blockingSessions(at: now) }
   var fitness: FitnessTraining { state.fitness ?? legacyFitness }
+  var canApplyFitnessRestLock: Bool { isAuthorized && fitness.locksAfterRest }
   var canExempt: Bool {
     isAuthorized && state.exemptionOffer(at: now) != nil
   }
@@ -144,7 +145,17 @@ final class DaywellModel: ObservableObject {
     #if DAYWELL_PREVIEW
       false
     #else
-      (try? await client.consumeFitnessNavigation()) == true
+      for delay in [0, 200, 600, 1200] {
+        if delay > 0 {
+          do { try await Task.sleep(for: .milliseconds(delay)) } catch { return false }
+        }
+        do { return try await client.consumeFitnessNavigation() } catch {
+          Logger(subsystem: "com.nullptrpanic.Daywell", category: "ScreenTime")
+            .notice(
+              "Could not read workout navigation: \(error.localizedDescription, privacy: .public)")
+        }
+      }
+      return false
     #endif
   }
 
@@ -265,7 +276,10 @@ final class DaywellModel: ObservableObject {
     }
   }
 
-  func beginExemption() async { _ = await perform { try $0.beginExemption() } }
+  func beginExemption(expectedSessionIDs: Set<String>? = nil) async {
+    let ids = expectedSessionIDs ?? Set(blockingSessions.map(\.id))
+    _ = await perform { try $0.beginExemption(expectedSessionIDs: ids) }
+  }
   func endExemptions() async { _ = await perform { try $0.endExemptions() } }
 
   func saveMorningPolicy(usageMinutes: Int, lockMinutes: Int) async -> Bool {

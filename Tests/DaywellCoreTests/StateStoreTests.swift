@@ -5,6 +5,31 @@ import Testing
 @testable import DaywellCore
 
 struct StateStoreTests {
+  @Test func concurrentForegroundReadsDeliverOneNavigationForOneTap() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try StateStore(directory: directory)
+    try store.requestFitnessNavigation(at: Date())
+    let count = try await withThrowingTaskGroup(of: Bool.self) { readers in
+      for _ in 0..<4 { readers.addTask { try store.consumeFitnessNavigation() } }
+      var total = 0
+      for try await delivered in readers where delivered { total += 1 }
+      return total
+    }
+    #expect(count == 1)
+  }
+
+  @Test func anEarlierForegroundReadPreservesALaterFitnessTap() throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try StateStore(directory: directory)
+    let tap = Date()
+    try store.requestFitnessNavigation(at: tap)
+    #expect(try !store.consumeFitnessNavigation(at: tap.addingTimeInterval(-0.02)))
+    #expect(try store.consumeFitnessNavigation(at: tap.addingTimeInterval(0.02)))
+    #expect(try !store.consumeFitnessNavigation(at: tap.addingTimeInterval(0.03)))
+  }
+
   @Test func previousStateWithoutShieldStoreCountStillLoads() throws {
     var state = try sampleState()
     state.refresh(at: date("2026-11-09T13:01:00+08:00"), calendar: shanghai)

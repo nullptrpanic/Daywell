@@ -10,7 +10,6 @@ struct FocusView: View {
   let openSettings: () -> Void
   let openAuthorizationSettings: () -> Void
   @EnvironmentObject private var model: DaywellModel
-  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var showingPicker = false
   @State private var verification: FocusDeactivation?
   @State private var enteredCode = ""
@@ -22,30 +21,27 @@ struct FocusView: View {
   }
 
   var body: some View {
-    GeometryReader { geometry in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
-          PageHeading(tab: .focus, openSettings: openSettings)
-          if let error = model.startupError {
-            Text(error).font(.footnote).foregroundStyle(DaywellTheme.muted).daywellCard()
-          }
-          if geometry.size.width >= 760 && !typeSize.isAccessibilitySize {
-            HStack(alignment: .top, spacing: 24) {
-              hero.frame(maxWidth: .infinity)
-              applicationCards.frame(maxWidth: .infinity)
-            }
-          } else {
-            hero
-            applicationCards
-          }
-          Text("把注意力，留给此刻想做的事。")
-            .font(.footnote).foregroundStyle(DaywellTheme.muted)
-            .frame(maxWidth: .infinity).padding(.vertical, 8)
+    DaywellPage(allowsColumns: true) { _, usesColumns in
+      VStack(alignment: .leading, spacing: 24) {
+        PageHeading(tab: .focus, openSettings: openSettings)
+        if let error = model.startupError {
+          Text(error).font(.footnote).foregroundStyle(DaywellTheme.muted).daywellCard()
         }
-        .padding(24).frame(maxWidth: 1080).frame(maxWidth: .infinity)
+        if usesColumns {
+          HStack(alignment: .top, spacing: 24) {
+            hero.frame(maxWidth: .infinity)
+            applicationCards.frame(maxWidth: .infinity)
+          }
+        } else {
+          hero
+          applicationCards
+        }
+        Text("把注意力，留给此刻想做的事。")
+          .font(.footnote).foregroundStyle(DaywellTheme.muted)
+          .frame(maxWidth: .infinity).padding(.vertical, 8)
       }
-      .refreshable { await model.refresh() }
     }
+    .refreshable { await model.refresh() }
     .alert(
       "结束当前聚焦？",
       isPresented: Binding(

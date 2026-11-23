@@ -23,3 +23,5 @@
 自动化检查可验证状态、接口调用和监控注册顺序；真实拦截及后台回调时机仍需已授权 iPhone/iPad 验证。
 
 API 依据：Apple 工程师给出的 [允许所选 App、限制其他 App 的示例](https://developer.apple.com/forums/thread/718169) 使用 `shield.applicationCategories = .all(except: selection.applicationTokens)`。应用限制与网站限制是 [两项独立设置](https://developer.apple.com/documentation/managedsettings/shieldsettings)，本模块只设置前者，保留目标浏览器或应用内网页的正常使用。
+
+开启聚焦会先安装本轮结束监控，再保存并下发限制。其他模块的监控需要重试时，页面仍显示已开始的聚焦。输入正确验证码结束本轮时，在同一次状态写入中撤下聚焦的全应用限制，后台同步随后清理计时任务。

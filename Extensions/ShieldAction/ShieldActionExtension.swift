@@ -5,28 +5,36 @@ final class ShieldActionExtension: ShieldActionDelegate {
     action: ShieldAction, for application: ApplicationToken,
     completionHandler: @escaping (ShieldActionResponse) -> Void
   ) {
-    handle(action, completionHandler: completionHandler)
+    handle(
+      action, key: ShieldTargetKind.application.key(for: application),
+      completionHandler: completionHandler)
   }
 
   override func handle(
     action: ShieldAction, for webDomain: WebDomainToken,
     completionHandler: @escaping (ShieldActionResponse) -> Void
   ) {
-    handle(action, completionHandler: completionHandler)
+    handle(
+      action, key: ShieldTargetKind.website.key(for: webDomain),
+      completionHandler: completionHandler)
   }
 
   override func handle(
     action: ShieldAction, for category: ActivityCategoryToken,
     completionHandler: @escaping (ShieldActionResponse) -> Void
   ) {
-    handle(action, completionHandler: completionHandler)
+    handle(
+      action, key: ShieldTargetKind.category.key(for: category),
+      completionHandler: completionHandler)
   }
 
   private func handle(
-    _ action: ShieldAction, completionHandler: @escaping (ShieldActionResponse) -> Void
+    _ action: ShieldAction, key: String?,
+    completionHandler: @escaping (ShieldActionResponse) -> Void
   ) {
+    let service = try? ScreenTimeService()
     if #available(iOS 26.5, *), action == .primaryButtonPressed,
-      (try? ScreenTimeService().requestFitnessNavigation()) == true
+      service?.requestFitnessNavigation(for: key) == true
     {
       completionHandler(.openParentalControlsApp)
       return
@@ -35,12 +43,11 @@ final class ShieldActionExtension: ShieldActionDelegate {
       completionHandler(.close)
       return
     }
-    do {
-      // Use the same durable quota transaction and background recovery as the main app.
-      // Revalidating here also handles stale shield UI and repeated taps safely.
-      _ = try ScreenTimeService().beginExemption()
-    } catch {
-      // Keep restrictions on failure. A deferred response asks the system to refresh the shield.
+    if let service, let key,
+      case .exemption(let ids, let categoryKey)? = service.shieldButtons(for: key)
+    {
+      _ = try? service.beginExemption(
+        expectedSessionIDs: ids, shieldKeys: [key, categoryKey].compactMap { $0 })
     }
     completionHandler(.defer)
   }

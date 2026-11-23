@@ -14,57 +14,53 @@ struct SleepView: View {
   let openSettings: () -> Void
   let openAuthorizationSettings: () -> Void
   @EnvironmentObject private var model: DaywellModel
-  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var editor: PeriodEditorRoute?
   @State private var showingPicker = false
-  @State private var showingExemption = false
+  @State private var exemptionSessionIDs: Set<String>?
   @State private var periodSavePrompt: PeriodSavePrompt?
 
   var body: some View {
-    GeometryReader { geometry in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
-          PageHeading(tab: .sleep, openSettings: openSettings)
-          if let error = model.startupError {
-            notice(
-              title: String(localized: "暂时无法读取配置"), message: error,
-              symbol: "exclamationmark.triangle")
-          }
-          if ScreenTimeService.isFreePreview {
-            notice(
-              title: String(localized: "免费预览版"),
-              message: String(localized: "可以体验界面、编辑时段和豁免设置；此版本不会实际锁定应用。"),
-              symbol: "iphone.gen3")
-          } else if ScreenTimeService.isSimulator {
-            notice(
-              title: String(localized: "界面预览模式"),
-              message: String(localized: "模拟器可设置时段和豁免规则；应用圈选与实际锁定需在真机上使用。"), symbol: "iphone.gen3")
-          }
-          if let error = model.state.monitoringError {
-            VStack(alignment: .leading, spacing: 12) {
-              notice(
-                title: String(localized: "系统限制需要重新安排"), message: error,
-                symbol: "exclamationmark.triangle")
-              Button("重试") { Task { await model.refresh() } }.disabled(model.isBusy)
-            }
-          }
-          if geometry.size.width >= 760 && !typeSize.isAccessibilitySize {
-            HStack(alignment: .top, spacing: 24) {
-              statusCard.frame(maxWidth: .infinity)
-              periodsCard.frame(maxWidth: .infinity)
-            }
-          } else {
-            statusCard
-            periodsCard
-          }
-          Text("给自己留一段不被屏幕打扰的时间。")
-            .font(.footnote).foregroundStyle(DaywellTheme.muted)
-            .frame(maxWidth: .infinity).padding(.vertical, 8)
+    DaywellPage(allowsColumns: true) { _, usesColumns in
+      VStack(alignment: .leading, spacing: 24) {
+        PageHeading(tab: .sleep, openSettings: openSettings)
+        if let error = model.startupError {
+          notice(
+            title: String(localized: "暂时无法读取配置"), message: error,
+            symbol: "exclamationmark.triangle")
         }
-        .padding(24).frame(maxWidth: 1080).frame(maxWidth: .infinity)
+        if ScreenTimeService.isFreePreview {
+          notice(
+            title: String(localized: "免费预览版"),
+            message: String(localized: "可以体验界面、编辑时段和豁免设置；此版本不会实际锁定应用。"),
+            symbol: "iphone.gen3")
+        } else if ScreenTimeService.isSimulator {
+          notice(
+            title: String(localized: "界面预览模式"),
+            message: String(localized: "模拟器可设置时段和豁免规则；应用圈选与实际锁定需在真机上使用。"), symbol: "iphone.gen3")
+        }
+        if let error = model.state.monitoringError {
+          VStack(alignment: .leading, spacing: 12) {
+            notice(
+              title: String(localized: "系统限制需要重新安排"), message: error,
+              symbol: "exclamationmark.triangle")
+            Button("重试") { Task { await model.refresh() } }.disabled(model.isBusy)
+          }
+        }
+        if usesColumns {
+          HStack(alignment: .top, spacing: 24) {
+            statusCard.frame(maxWidth: .infinity)
+            periodsCard.frame(maxWidth: .infinity)
+          }
+        } else {
+          statusCard
+          periodsCard
+        }
+        Text("给自己留一段不被屏幕打扰的时间。")
+          .font(.footnote).foregroundStyle(DaywellTheme.muted)
+          .frame(maxWidth: .infinity).padding(.vertical, 8)
       }
-      .refreshable { await model.refresh() }
     }
+    .refreshable { await model.refresh() }
     .sheet(item: $editor) { route in PeriodEditorView(period: route.period) }
     .periodSaveAlert($periodSavePrompt) { verification in
       Task { await savePeriod(verification.period, verifiedSessionIDs: verification.sessionIDs) }
@@ -111,20 +107,22 @@ struct SleepView: View {
         if !model.blockingSessions.isEmpty {
           if model.canExempt {
             Button {
-              showingExemption = true
+              exemptionSessionIDs = Set(model.blockingSessions.map(\.id))
             } label: {
               Label(model.exemptionLabel, systemImage: "hourglass")
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(model.isBusy)
             .confirmationDialog(
-              "临时使用一会儿", isPresented: $showingExemption, titleVisibility: .visible
-            ) {
-              if model.canExempt {
-                Button("开始豁免") { Task { await model.beginExemption() } }
+              "临时使用一会儿", isPresented: Binding(
+                get: { exemptionSessionIDs != nil }, set: { if !$0 { exemptionSessionIDs = nil } }),
+              titleVisibility: .visible, presenting: exemptionSessionIDs
+            ) { ids in
+              if model.canExempt && ids == Set(model.blockingSessions.map(\.id)) {
+                Button("开始豁免") { Task { await model.beginExemption(expectedSessionIDs: ids) } }
               }
               Button("继续休息", role: .cancel) {}
-            } message: {
+            } message: { _ in
               Text(model.exemptionExplanation)
             }
           } else if model.blockingSessions.contains(where: { $0.remainingCount == 0 }) {
